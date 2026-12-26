@@ -16,7 +16,7 @@ function text(value: unknown): string {
 
 /** The box token is only ever sent to a Cursor box host over https. */
 function boxUrl(raw: string): string {
-  const url = URL.parse(raw);
+  const url = URL.canParse(raw) ? new URL(raw) : null;
   if (!url || url.protocol !== "https:" || url.username || url.password || !url.hostname.endsWith(".cursorvm.com")) {
     throw new Error("EnsureSandBox returned a gateway URL that is not a Cursor box host.");
   }

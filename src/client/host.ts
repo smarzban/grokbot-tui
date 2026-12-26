@@ -32,6 +32,8 @@ export type HttpHostOptions = GatewaySession & {
   fetch?: typeof fetch;
   cursorAccount?: () => Promise<CursorAccount | null>;
   clientVersion?: () => string | undefined;
+  /** This session can send by itself, so try it when the backend rejects the login. */
+  gatewaySendFallback?: boolean;
   /** Get a fresh box session when this one stops being accepted. */
   renew?: () => Promise<GatewaySession>;
   cacheId?: string;
@@ -43,6 +45,11 @@ function isStaleSession(err: unknown): boolean {
   if (!(err instanceof GatewayHttpError)) return false;
   if (err.status === 401 || err.status === 417) return true;
   return err.status === 404 && /could not be routed/i.test(err.message);
+}
+
+// URL.parse needs Node 22.1; canParse works on every 22.
+function sameOrigin(a: string, b: string): boolean {
+  return URL.canParse(a) && URL.canParse(b) && new URL(a).origin === new URL(b).origin;
 }
 
 function sessionSecrets(session: GatewaySession): string[] {
@@ -75,6 +82,7 @@ export class HttpHostClient implements HostClient {
   readonly #fetch?: typeof fetch;
   readonly #cursorAccount?: () => Promise<CursorAccount | null>;
   readonly #clientVersion?: () => string | undefined;
+  readonly #gatewaySendFallback: boolean;
   readonly #machineId = randomUUID();
   /** Coalesce concurrent listAgents calls — the gateway is slow and callers overlap. */
   #listAgentsInflight: Promise<Agent[]> | null = null;
@@ -96,6 +104,7 @@ export class HttpHostClient implements HostClient {
     this.#fetch = options.fetch;
     this.#cursorAccount = options.cursorAccount;
     this.#clientVersion = options.clientVersion;
+    this.#gatewaySendFallback = options.gatewaySendFallback === true;
   }
 
   #fetchImpl(): typeof fetch {
@@ -178,7 +187,7 @@ export class HttpHostClient implements HostClient {
           // A transcript can link anywhere. Credentials go only to the gateway.
           fetchBytesWithHeaders(
             url,
-            URL.parse(url)?.origin === URL.parse(this.#session.gatewayUrl)?.origin
+            sameOrigin(url, this.#session.gatewayUrl)
               ? { authorization: `Bearer ${token}`, ...extra }
               : {},
           ),
@@ -220,9 +229,10 @@ export class HttpHostClient implements HostClient {
       const account = this.#cursorAccount ? await this.#cursorAccount() : null;
       if (account) {
         cursorSecrets = [account.token];
-        if (account.teamId) cursorSecrets.push(account.teamId);
       }
       const clientVersion = this.#clientVersion?.();
+      const viaGateway = (): Promise<unknown> =>
+        this.#call("sendPrompt", { agentId: input.agentId, prompt: input.prompt, clientNonce }, input.signal);
       const sent = account
         ? await sendViaBackend({
             agentId: input.agentId,
@@ -233,16 +243,14 @@ export class HttpHostClient implements HostClient {
             ...(clientVersion ? { clientVersion } : {}),
             fetch: this.#fetchImpl(),
             ...(input.signal ? { signal: input.signal } : {}),
+          }).catch(async (err: unknown) => {
+            // A 401 means nothing was delivered, so sending again cannot duplicate.
+            if (!this.#gatewaySendFallback || !(err instanceof GatewayHttpError) || err.status !== 401) throw err;
+            return viaGateway().catch(() => {
+              throw err;
+            });
           })
-        : await this.#call(
-            "sendPrompt",
-            {
-              agentId: input.agentId,
-              prompt: input.prompt,
-              clientNonce,
-            },
-            input.signal,
-          );
+        : await viaGateway();
       const accepted =
         sent != null && typeof sent === "object" && "accepted" in sent
           ? (sent as { accepted?: boolean }).accepted !== false

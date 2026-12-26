@@ -95,12 +95,17 @@ async function signedInSession(options: OpenClientOptions): Promise<SandboxSessi
 }
 
 /** For sessions that work without the login: an unreadable one keeps the gateway send. */
-function optionalSendOptions(options: OpenClientOptions): ReturnType<typeof cursorSendOptions> {
+function optionalSendOptions(
+  options: OpenClientOptions,
+): ReturnType<typeof cursorSendOptions> & { gatewaySendFallback: true } {
   const load = options.loadCursorAccount;
-  return cursorSendOptions({
-    ...options,
-    ...(load ? { loadCursorAccount: () => load().catch(() => null) } : {}),
-  });
+  return {
+    ...cursorSendOptions({
+      ...options,
+      ...(load ? { loadCursorAccount: () => load().catch(() => null) } : {}),
+    }),
+    gatewaySendFallback: true,
+  };
 }
 
 function cursorSendOptions(options: OpenClientOptions): {

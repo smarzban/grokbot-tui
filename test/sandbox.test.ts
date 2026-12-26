@@ -138,3 +138,21 @@ test("gateway requests refuse redirects and a bad sandbox reply is not quoted", 
     (err: Error) => !err.message.includes("SECRET"),
   );
 });
+
+test("a rejected login on an env-token session sends through the gateway", async () => {
+  const urls: string[] = [];
+  let gatewayStatus = 200;
+  const client = await openHostClient({
+    config,
+    token: "env",
+    loadCursorAccount: account,
+    fetch: async (input) => {
+      urls.push(String(input));
+      return String(input).includes("SendGrokBotUserMessage") ? json({}, 401) : json({ accepted: true }, gatewayStatus);
+    },
+  });
+  await client.sendPrompt({ agentId: "ada", prompt: "hi", wait: false });
+  assert.equal(urls.at(-1), "http://127.0.0.1:1340/api/sendPrompt");
+  gatewayStatus = 502;
+  await assert.rejects(client.sendPrompt({ agentId: "ada", prompt: "hi", wait: false }), /SendGrokBotUserMessage failed: 401/);
+});
