@@ -25,9 +25,9 @@ export function cardLine(value: unknown): string {
   return cleanCardText(value).replace(/\s+/g, " ");
 }
 
-/** Multi-line fields: later lines are indented so they never look like the card's own lines. */
+/** Multi-line fields: a gutter marks later lines, so they never read as the card's own rows. */
 function cardBlock(value: unknown): string {
-  return cleanCardText(value).replace(/[\n\u2028\u2029]/g, "\n    ");
+  return cleanCardText(value).replace(/[\n\u2028\u2029]/g, "\n    │ ");
 }
 
 function questionCard(entry: Record<string, unknown>, widget: Record<string, unknown>): ChatCard {

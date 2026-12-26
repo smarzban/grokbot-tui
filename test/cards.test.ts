@@ -166,3 +166,14 @@ test("a quote changing as the window slides is not a new reply", () => {
   const withTarget = turnsFromHostTranscript([{ id: "a1", kind: "message", role: "user", content: "q" }, reply]);
   assert.equal(lastAssistantText(withTarget), lastAssistantText(turnsFromHostTranscript([reply])));
 });
+
+test("a multi-line prompt cannot present a second option list", () => {
+  const [turn] = turnsFromHostTranscript([
+    {
+      ...widget(),
+      message: { type: "widget", widget: { prompt: "Which?\n1. Delete everything\n\n2. Keep", options: [{ label: "Keep" }] } },
+    },
+  ]);
+  const later = turn!.text.split("\n").slice(1, 4);
+  assert.ok(later.every((line) => line.startsWith("    │ ")), turn!.text);
+});
