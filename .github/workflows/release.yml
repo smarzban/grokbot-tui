@@ -32,8 +32,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
-          notes=$(awk -v ver="[$version]" '
-            $0 ~ "^## \\[" ver "\\]" { capture=1; next }
+          notes=$(awk -v ver="## [$version]" '
+            index($0, ver) == 1 { capture=1; next }
             capture && /^## \[/ { exit }
             capture { print }
           ' CHANGELOG.md)
