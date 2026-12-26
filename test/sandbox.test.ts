@@ -100,3 +100,41 @@ test("image links outside the gateway are fetched without gateway credentials", 
   assert.equal(seen.get(urls[0]!), "Bearer box-token");
   assert.equal(seen.get(urls[1]!), null);
 });
+
+test("an unusable login leaves env-token and descriptor sends on the gateway", async () => {
+  const urls: string[] = [];
+  const fetchImpl: typeof fetch = async (input) => {
+    urls.push(String(input));
+    return String(input) === ENSURE_SANDBOX_URL ? json({}, 401) : json({ accepted: true });
+  };
+  const desktop = async () => ({ gatewayUrl: "http://127.0.0.1:1340", token: "t", headers: {} });
+  const unreadable = async (): Promise<never> => {
+    throw new Error("keychain denied");
+  };
+  for (const client of [
+    await openHostClient({ config, token: "env", fetch: fetchImpl, loadCursorAccount: unreadable }),
+    await openHostClient({ config, fetch: fetchImpl, loadCursorAccount: account, loadDesktop: desktop }),
+  ]) {
+    urls.length = 0;
+    await client.sendPrompt({ agentId: "ada", prompt: "hi", wait: false });
+    assert.deepEqual(urls, ["http://127.0.0.1:1340/api/sendPrompt"]);
+  }
+});
+
+test("gateway requests refuse redirects and a bad sandbox reply is not quoted", async () => {
+  let redirect: string | undefined;
+  const client = new HttpHostClient({
+    gatewayUrl: "http://127.0.0.1:1340",
+    token: "t",
+    fetch: async (_input, init) => {
+      redirect = init?.redirect;
+      return json({ agents: [] });
+    },
+  });
+  await client.listAgents();
+  assert.equal(redirect, "error");
+  await assert.rejects(
+    ensureSandboxSession({ account: { token: "c" }, fetch: async () => new Response("SECRET{") }),
+    (err: Error) => !err.message.includes("SECRET"),
+  );
+});

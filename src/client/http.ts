@@ -64,6 +64,8 @@ export async function gatewayPost(
   };
   const res = await fetchImpl(url, {
     method: "POST",
+    // A redirect would carry the box routing headers to wherever it points.
+    redirect: "error",
     headers,
     body: JSON.stringify(body ?? {}),
     ...(signal ? { signal } : {}),

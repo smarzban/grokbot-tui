@@ -51,7 +51,10 @@ export async function ensureSandboxSession(input: {
       method: "EnsureSandBox",
     });
   }
-  const body = (await res.json()) as Record<string, unknown>;
+  // A parse error would quote the body, which holds tokens.
+  const body = (await res.json().catch(() => {
+    throw new Error("EnsureSandBox returned an unreadable response.");
+  })) as Record<string, unknown>;
   const token = text(body.gatewayToken);
   if (!token) throw new Error("EnsureSandBox returned no gateway token.");
   const headers: Record<string, string> = {};

@@ -19,7 +19,9 @@ export async function fetchBytesWithHeaders(
   headers: Record<string, string>,
 ): Promise<Buffer | undefined> {
   try {
-    const res = await fetch(url, { headers });
+    // Custom headers survive redirects, so a credentialed fetch follows none.
+    const redirect = Object.keys(headers).length > 0 ? "error" : "follow";
+    const res = await fetch(url, { headers, redirect });
     if (!res.ok) return undefined;
     const buf = Buffer.from(await res.arrayBuffer());
     return buf.length > 0 ? buf : undefined;

@@ -39,7 +39,7 @@ export async function openHostClient(options: OpenClientOptions): Promise<HostCl
       token,
       source: "gateway",
       fetch: options.fetch,
-      ...cursorSendOptions(options),
+      ...optionalSendOptions(options),
     });
   }
 
@@ -74,7 +74,8 @@ export async function openHostClient(options: OpenClientOptions): Promise<HostCl
       headers: desktop.headers,
       source: "desktop",
       fetch: options.fetch,
-      ...cursorSendOptions(options),
+      // A login that could not connect must not take over sends either.
+      ...(loginError ? {} : optionalSendOptions(options)),
     });
   }
 
@@ -90,6 +91,15 @@ async function signedInSession(options: OpenClientOptions): Promise<SandboxSessi
     account,
     ...(clientVersion ? { clientVersion } : {}),
     ...(options.fetch ? { fetch: options.fetch } : {}),
+  });
+}
+
+/** For sessions that work without the login: an unreadable one keeps the gateway send. */
+function optionalSendOptions(options: OpenClientOptions): ReturnType<typeof cursorSendOptions> {
+  const load = options.loadCursorAccount;
+  return cursorSendOptions({
+    ...options,
+    ...(load ? { loadCursorAccount: () => load().catch(() => null) } : {}),
   });
 }
 
