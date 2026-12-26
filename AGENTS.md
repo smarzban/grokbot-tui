@@ -19,10 +19,12 @@ already covers it, so the pattern self-propagates to every clone.
 ## Project overview
 
 `grokbot-tui` is an unofficial Ink/React terminal UI for chatting with Grok Bot bots and channels.
-The published package name is `grokbot-tui`; the CLI bin is `grok-tui`. It uses a small owned HTTP
-client against the host gateway (`POST {gatewayUrl}/api/{method}` with a bearer token and optional
-desktop session headers). There is no official public chat API. Stack: Node.js 22+, TypeScript,
-Ink 7, React 19, `ink-picture` for Kitty graphics in Ghostty.
+The published package name is `grokbot-tui`; the CLI bin is `grok-tui`. It uses small owned HTTP
+clients: reads go to the host gateway (`POST {gatewayUrl}/api/{method}` with a bearer token and
+session headers), and sends, question answers and reactions use the Cursor backend when the Grok Bot
+app's saved login is available (see `src/client/factory.ts` and `src/client/host.ts`). There is no official
+public chat API. Stack: Node.js 22+, TypeScript, Ink 7, React 19, `ink-picture` for Kitty graphics
+in Ghostty.
 
 ## Build / test / verify
 
