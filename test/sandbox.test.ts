@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { openHostClient } from "../src/client/factory.js";
+import { HttpHostClient } from "../src/client/host.js";
 import { ENSURE_SANDBOX_URL, ensureSandboxSession } from "../src/client/sandbox.js";
 import type { AppConfig } from "../src/config.js";
 
@@ -82,4 +83,20 @@ test("the box token is never sent outside a Cursor box host", async () => {
       /not a Cursor box host/,
     );
   }
+});
+
+test("image links outside the gateway are fetched without gateway credentials", async (t) => {
+  const seen = new Map<string, string | null>();
+  t.mock.method(globalThis, "fetch", async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    seen.set(String(input), new Headers(init?.headers).get("authorization"));
+    return new Response("img");
+  });
+  const client = new HttpHostClient({ gatewayUrl: "http://127.0.0.1:1340", token: "box-token" });
+  const urls = ["http://127.0.0.1:1340/files/a.png", "https://images.example/b.png"];
+  await client.hydrateTranscript(
+    "ada",
+    urls.map((url, i) => ({ id: `${i}`, role: "assistant", speaker: "Ada", text: "", images: [{ url }] })),
+  );
+  assert.equal(seen.get(urls[0]!), "Bearer box-token");
+  assert.equal(seen.get(urls[1]!), null);
 });
