@@ -457,8 +457,6 @@ export function Chat({
       try {
         if (command.type === "answer") {
           await client.answerQuestion(agentId, command.entryId, command.value);
-        } else if (command.type === "resolve") {
-          await client.resolveApproval(agentId, command.entryId, command.requestId, command.decision);
         } else {
           await client.react(agentId, command.entryId, command.emoji);
         }

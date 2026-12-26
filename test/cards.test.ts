@@ -28,7 +28,7 @@ const approval = {
 test("cards are listed with their choices and the command to answer them", () => {
   const [question, ask] = turnsFromHostTranscript([widget(), approval]);
   assert.match(question!.text, /1\. Alpha\n {2}2\. Beta\nType \/answer <number>/);
-  assert.match(ask!.text, /\/approve ab12 or \/deny ab12/);
+  assert.match(ask!.text, /Approve or deny it in the Grok Bot app/);
 });
 
 test("an option with only a label answers with that label", () => {
@@ -37,7 +37,7 @@ test("an option with only a label answers with that label", () => {
   assert.equal(command?.type === "answer" && command.value, "Alpha");
 });
 
-test("a command to approve cannot hide itself with control characters or as an image", () => {
+test("a command awaiting approval cannot hide itself with control characters or as an image", () => {
   const turns = turnsFromHostTranscript([approval]);
   const shown = turnsToRows(turns, 200, "Ada").map((row) => row.text).join("\n");
   assert.ok(!/[\r\u001b]/.test(shown));
@@ -48,10 +48,8 @@ test("commands target exactly the card on screen", () => {
   const turns = turnsFromHostTranscript([widget(), approval]);
   assert.deepEqual(parseChatCommand("/answer 2", turns), { type: "answer", entryId: "e2", value: "b-value", label: "Beta" });
   assert.equal(parseChatCommand("/answer 3", turns)?.type, "invalid");
-  assert.equal(parseChatCommand("/approve", turns)?.type, "invalid");
-  assert.equal(parseChatCommand("/approve zzzz", turns)?.type, "invalid");
-  assert.equal(parseChatCommand("/deny AB12", turns)?.type, "resolve");
-  assert.equal(parseChatCommand("/approve of this plan please", turns), null);
+  assert.equal(parseChatCommand("/approve", turns), null);
+  assert.equal(parseChatCommand("/answer me this please", turns), null);
   assert.equal(parseChatCommand("/help", turns), null);
 });
 
@@ -82,7 +80,6 @@ test("card actions go to the backend with a login and to the gateway without one
   const urls: string[] = [];
   const reply: Record<string, number[]> = {
     RespondGrokBotWidget: [0x08, 1],
-    ResolveGrokBotAutoReviewApproval: [0x08, 1],
     ReactToGrokBotMessage: [],
   };
   const fetchImpl: typeof fetch = async (input) => {
@@ -97,15 +94,12 @@ test("card actions go to the backend with a login and to the gateway without one
     new HttpHostClient(options),
   ]) {
     await client.answerQuestion("a", "e", "v");
-    await client.resolveApproval("a", "e", "r", "denied");
     await client.react("a", "e", "👍");
   }
   assert.deepEqual(urls, [
     "RespondGrokBotWidget",
-    "ResolveGrokBotAutoReviewApproval",
     "ReactToGrokBotMessage",
     "respondToWidget",
-    "resolveAutoReviewApproval",
     "reactToMessage",
   ]);
   reply.RespondGrokBotWidget = [0x08, 0];

@@ -288,16 +288,6 @@ export class MockHostClient implements HostClient {
     if (card?.kind === "question") Object.assign(card, { state: "answered", answer: value });
   }
 
-  async resolveApproval(
-    agentId: string,
-    entryId: string,
-    _requestId: string,
-    decision: "approved" | "denied",
-  ): Promise<void> {
-    const card = this.#turn(agentId, entryId).card;
-    if (card?.kind === "approval") card.status = decision;
-  }
-
   async react(agentId: string, entryId: string, emoji: string): Promise<void> {
     const turn = this.#turn(agentId, entryId);
     turn.reactions = [...(turn.reactions ?? []), emoji];

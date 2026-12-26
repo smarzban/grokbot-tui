@@ -92,7 +92,7 @@ export type ChatCard =
       state: "open" | "answered" | "closed";
       answer?: string;
     }
-  | { kind: "approval"; requestId: string; status: string; summary: string; command: string; reason: string }
+  | { kind: "approval"; status: string; summary: string; command: string; reason: string }
   | { kind: "notice"; text: string };
 
 export type SendStatus = "idle" | "timeout" | "cancelled";
@@ -134,12 +134,6 @@ export interface HostClient {
   sendPrompt(input: SendPromptInput): Promise<SendResult>;
   interrupt(agentId: string): Promise<{ hadActiveRun: boolean }>;
   answerQuestion(agentId: string, entryId: string, value: string): Promise<void>;
-  resolveApproval(
-    agentId: string,
-    entryId: string,
-    requestId: string,
-    decision: "approved" | "denied",
-  ): Promise<void>;
   react(agentId: string, entryId: string, emoji: string): Promise<void>;
 }
 

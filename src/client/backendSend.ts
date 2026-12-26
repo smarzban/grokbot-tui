@@ -255,20 +255,6 @@ export async function answerViaBackend(
   assertTrue(method, buf);
 }
 
-export async function resolveApprovalViaBackend(
-  input: BackendCall & { agentId: string; requestId: string; decision: "approved" | "denied" },
-): Promise<void> {
-  const method = "ResolveGrokBotAutoReviewApproval";
-  // Resolution 1 is approve once, 2 is deny. 3 ("always") is deliberately not offered.
-  const body = Buffer.concat([
-    strField(1, input.agentId),
-    strField(2, input.requestId),
-    numField(3, input.decision === "approved" ? 1 : 2),
-    strField(4, "desktop"),
-  ]);
-  assertTrue(method, await backendPost(method, body, input));
-}
-
 export async function reactViaBackend(
   input: BackendCall & { agentId: string; entryId: string; emoji: string },
 ): Promise<void> {

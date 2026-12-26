@@ -5,7 +5,6 @@ import { fetchBytesWithHeaders, hydrateTurnImages } from "./attachments.js";
 import {
   answerViaBackend,
   reactViaBackend,
-  resolveApprovalViaBackend,
   sendViaBackend,
   type BackendCall,
 } from "./backendSend.js";
@@ -295,19 +294,6 @@ export class HttpHostClient implements HostClient {
       (call) => answerViaBackend({ ...call, agentId, entryId, value }),
       "respondToWidget",
       { agentId, entryId, value },
-    );
-  }
-
-  resolveApproval(
-    agentId: string,
-    entryId: string,
-    requestId: string,
-    decision: "approved" | "denied",
-  ): Promise<void> {
-    return this.#act(
-      (call) => resolveApprovalViaBackend({ ...call, agentId, requestId, decision }),
-      "resolveAutoReviewApproval",
-      { agentId, entryId, requestId, resolution: decision },
     );
   }
 

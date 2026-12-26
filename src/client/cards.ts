@@ -17,11 +17,6 @@ export function cleanCardText(value: unknown): string {
     .trim();
 }
 
-/** Short code the user types so a command names exactly one approval. */
-export function approvalCode(requestId: string): string {
-  return requestId.replace(/[^a-z0-9]/gi, "").slice(-4).toLowerCase();
-}
-
 function questionCard(entry: Record<string, unknown>, widget: Record<string, unknown>): ChatCard {
   const steps = Array.isArray(widget.steps) ? widget.steps : [];
   const options = (Array.isArray(widget.options) ? widget.options : []).flatMap((option) => {
@@ -51,10 +46,8 @@ export function cardFromEntry(entry: Record<string, unknown>): ChatCard | undefi
   if (message.type === "widget" && isRecord(message.widget)) return questionCard(entry, message.widget);
   if (message.type === "auto-review-approval" && isRecord(message.approval)) {
     const approval = message.approval;
-    if (typeof approval.requestId !== "string" || !approval.requestId) return undefined;
     return {
       kind: "approval",
-      requestId: approval.requestId,
       status: cleanCardText(approval.status) || "unknown",
       summary: cleanCardText(approval.summary),
       command: cleanCardText(approval.command),
@@ -92,11 +85,10 @@ export function cardText(card: ChatCard): string {
     return lines.join("\n");
   }
   if (card.status !== "pending") return `Approval ${card.status}: ${card.summary}`;
-  const code = approvalCode(card.requestId);
   return [
-    `Approval needed [${code}]: ${card.summary}`,
+    `Approval needed: ${card.summary}`,
     ...(card.command ? [`Command: ${card.command}`] : []),
     ...(card.reason ? [`Why: ${card.reason}`] : []),
-    `Type /approve ${code} or /deny ${code}`,
+    "Approve or deny it in the Grok Bot app.",
   ].join("\n");
 }
