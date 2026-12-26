@@ -4,7 +4,7 @@ import { redact } from "../redact.js";
 import { fetchBytesWithHeaders, hydrateTurnImages } from "./attachments.js";
 import { sendViaBackend } from "./backendSend.js";
 import { isNotFoundError, mapHostError } from "./errors.js";
-import { gatewayPost, trimGatewayUrl, type GatewaySession } from "./http.js";
+import { GatewayHttpError, gatewayPost, trimGatewayUrl, type GatewaySession } from "./http.js";
 import { rosterCacheKey } from "./rosterCache.js";
 import {
   asAgentRow,
@@ -32,7 +32,18 @@ export type HttpHostOptions = GatewaySession & {
   fetch?: typeof fetch;
   cursorAccount?: () => Promise<CursorAccount | null>;
   clientVersion?: () => string | undefined;
+  /** Get a fresh box session when this one stops being accepted. */
+  renew?: () => Promise<GatewaySession>;
+  cacheId?: string;
 };
+
+const READ_METHODS = new Set(["listAgents", "getAgentTranscriptTail", "readAttachmentImage"]);
+
+function isStaleSession(err: unknown): boolean {
+  if (!(err instanceof GatewayHttpError)) return false;
+  if (err.status === 401 || err.status === 417) return true;
+  return err.status === 404 && /could not be routed/i.test(err.message);
+}
 
 function sessionSecrets(session: GatewaySession): string[] {
   const values = [session.token];
@@ -59,7 +70,8 @@ function mapSessionError(err: unknown, session: GatewaySession, extraSecrets: st
 export class HttpHostClient implements HostClient {
   readonly source: HostSource;
   readonly rosterCacheKey: string;
-  readonly #session: GatewaySession;
+  #session: GatewaySession;
+  readonly #renew?: () => Promise<GatewaySession>;
   readonly #fetch?: typeof fetch;
   readonly #cursorAccount?: () => Promise<CursorAccount | null>;
   readonly #clientVersion?: () => string | undefined;
@@ -75,7 +87,11 @@ export class HttpHostClient implements HostClient {
       token: options.token,
       headers: options.headers ?? {},
     };
-    const credentialId = createHash("sha256").update(options.token).digest("hex").slice(0, 16);
+    const credentialId = createHash("sha256")
+      .update(options.cacheId ?? options.token)
+      .digest("hex")
+      .slice(0, 16);
+    this.#renew = options.renew;
     this.rosterCacheKey = rosterCacheKey(gatewayUrl, credentialId);
     this.#fetch = options.fetch;
     this.#cursorAccount = options.cursorAccount;
@@ -86,8 +102,33 @@ export class HttpHostClient implements HostClient {
     return this.#fetch ?? ((input, init) => globalThis.fetch(input, init));
   }
 
-  #call(method: string, body: unknown = {}, signal?: AbortSignal): Promise<unknown> {
-    return gatewayPost(this.#session, method, body, this.#fetchImpl(), signal);
+  async #call(method: string, body: unknown = {}, signal?: AbortSignal): Promise<unknown> {
+    const session = this.#session;
+    try {
+      return await gatewayPost(session, method, body, this.#fetchImpl(), signal);
+    } catch (err) {
+      // Only reads are replayed. A box that was parked or moved rejects the old route.
+      if (!this.#renew || !READ_METHODS.has(method) || !isStaleSession(err)) throw err;
+      if (this.#session === session) await this.#renewSession(this.#renew);
+      return gatewayPost(this.#session, method, body, this.#fetchImpl(), signal);
+    }
+  }
+
+  #renewing: Promise<void> | null = null;
+
+  #renewSession(renew: () => Promise<GatewaySession>): Promise<void> {
+    this.#renewing ??= renew()
+      .then((next) => {
+        this.#session = {
+          gatewayUrl: trimGatewayUrl(next.gatewayUrl),
+          token: next.token,
+          headers: next.headers ?? {},
+        };
+      })
+      .finally(() => {
+        this.#renewing = null;
+      });
+    return this.#renewing;
   }
 
   async listAgents(): Promise<Agent[]> {
@@ -134,10 +175,13 @@ export class HttpHostClient implements HostClient {
       return await hydrateTurnImages(agentId, turns, {
         call: (method, body) => this.#call(method, body),
         fetchUrl: (url) =>
-          fetchBytesWithHeaders(url, {
-            authorization: `Bearer ${token}`,
-            ...extra,
-          }),
+          // A transcript can link anywhere. Credentials go only to the gateway.
+          fetchBytesWithHeaders(
+            url,
+            URL.parse(url)?.origin === URL.parse(this.#session.gatewayUrl)?.origin
+              ? { authorization: `Bearer ${token}`, ...extra }
+              : {},
+          ),
       });
     } catch (err) {
       throw mapSessionError(err, this.#session);

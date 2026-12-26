@@ -1,0 +1,85 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { openHostClient } from "../src/client/factory.js";
+import { ENSURE_SANDBOX_URL, ensureSandboxSession } from "../src/client/sandbox.js";
+import type { AppConfig } from "../src/config.js";
+
+const config: AppConfig = { mock: false, pollIntervalMs: 1000 };
+const account = async () => ({ token: "cursor-token" });
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+function box(portToken: string): Response {
+  return json({
+    gatewayUrl: "https://box-pod.us1.cursorvm.com",
+    gatewayToken: "box-token",
+    gatewayPortToken: portToken,
+    podId: "pod-1",
+  });
+}
+
+test("the saved login connects through EnsureSandBox and sends the port token", async () => {
+  const seen: Array<{ url: string; port: string | null; auth: string | null }> = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const headers = new Headers(init?.headers);
+    seen.push({ url, port: headers.get("x-anyrun-port-token"), auth: headers.get("authorization") });
+    return url === ENSURE_SANDBOX_URL ? box("port-1") : json({ agents: [{ id: "a", name: "Ada" }] });
+  };
+  const client = await openHostClient({
+    config,
+    fetch: fetchImpl,
+    loadCursorAccount: account,
+    loadDesktop: async () => {
+      throw new Error("the descriptor must not be read when the login works");
+    },
+  });
+  assert.equal((await client.listAgents())[0]?.name, "Ada");
+  assert.equal(seen[0]?.auth, "Bearer cursor-token");
+  assert.equal(seen[1]?.url, "https://box-pod.us1.cursorvm.com/api/listAgents");
+  assert.equal(seen[1]?.port, "port-1");
+  assert.equal(seen[1]?.auth, "Bearer box-token");
+});
+
+test("a read renews the box session once when the route stops being accepted", async () => {
+  let boxes = 0;
+  const ports: Array<string | null> = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    if (String(input) === ENSURE_SANDBOX_URL) return box(`port-${++boxes}`);
+    const port = new Headers(init?.headers).get("x-anyrun-port-token");
+    ports.push(port);
+    return port === "port-1" ? new Response("The request could not be routed", { status: 404 }) : json({ agents: [] });
+  };
+  const client = await openHostClient({ config, fetch: fetchImpl, loadCursorAccount: account });
+  await client.listAgents();
+  assert.deepEqual(ports, ["port-1", "port-2"]);
+});
+
+test("a rejected login falls back to the desktop descriptor, else reports the login failure", async () => {
+  const fetchImpl: typeof fetch = async () => json({}, 401);
+  const fallback = await openHostClient({
+    config,
+    fetch: fetchImpl,
+    loadCursorAccount: account,
+    loadDesktop: async () => ({ gatewayUrl: "http://127.0.0.1:1340", token: "t", headers: {} }),
+  });
+  assert.equal(fallback.source, "desktop");
+  await assert.rejects(
+    openHostClient({ config, fetch: fetchImpl, loadCursorAccount: account, loadDesktop: async () => null }),
+    /EnsureSandBox failed: 401/,
+  );
+});
+
+test("the box token is never sent outside a Cursor box host", async () => {
+  for (const gatewayUrl of ["http://x.cursorvm.com", "https://evil.example", "https://cursorvm.com.evil.example"]) {
+    await assert.rejects(
+      ensureSandboxSession({
+        account: { token: "cursor-token" },
+        fetch: async () => json({ gatewayUrl, gatewayToken: "box-token" }),
+      }),
+      /not a Cursor box host/,
+    );
+  }
+});
