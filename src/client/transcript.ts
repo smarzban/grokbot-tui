@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
+import { cardFromEntry, cardLine, cardText, stripControls } from "./cards.js";
 import type { Agent, AgentMember, ChatImage, ChatTurn } from "./types.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -45,9 +46,12 @@ export function asAgentRow(value: unknown): Agent | null {
   const isRunning = typeof value.isRunning === "boolean" ? value.isRunning : undefined;
   const isComposingMessage =
     typeof value.isComposingMessage === "boolean" ? value.isComposingMessage : undefined;
+  const unread = value.hasUnread === false ? 0 : typeof value.unreadCount === "number" ? value.unreadCount : 0;
   return {
     id,
     name,
+    ...(unread > 0 ? { unreadCount: unread } : {}),
+    ...(value.awaitingUserResponse ? { awaitingUser: true } : {}),
     ...(title ? { title } : {}),
     isGroup,
     ...(isRunning !== undefined ? { isRunning } : {}),
@@ -394,13 +398,34 @@ function pushActivityTurn(
   });
 }
 
+function reactionsFromEntry(entry: Record<string, unknown>): string[] {
+  if (!Array.isArray(entry.reactions)) return [];
+  return entry.reactions.flatMap((row) => (isRecord(row) ? (cardLine(row.emoji).slice(0, 16) || []) : []));
+}
+
+/** First line of the message a reply points at, when it is in this window. */
+function quoteFor(entry: Record<string, unknown>, byId: Map<string, string>): string {
+  const target = typeof entry.replyTo === "string" ? byId.get(entry.replyTo) : undefined;
+  if (!target) return "";
+  const line = cardLine(target.split("\n")[0]);
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
+}
+
 export function parseHostTranscript(payload: unknown): ChatTurn[] {
   const entries = entriesFromTranscriptPayload(payload);
   const turns: ChatTurn[] = [];
+  const textById = new Map<string, string>();
   entries.forEach((raw, index) => {
     const entry = unwrapEntry(raw);
     const rec = isRecord(entry) ? entry : {};
-    const text = isRecord(entry) ? textFromHostEntry(rec) : undefined;
+    const card = cardFromEntry(rec);
+    const plain = card ? cardText(card) : isRecord(entry) ? textFromHostEntry(rec) : undefined;
+    const entryId = asNonEmptyString(rec.id);
+    if (plain != null && entryId) textById.set(entryId, plain);
+    // Bot text goes to the terminal, so it must not carry escape sequences.
+    const text = plain != null && rec.role !== "user" ? stripControls(plain) : plain;
+    const quote = quoteFor(rec, textById);
+    const reactions = reactionsFromEntry(rec);
     const images = imagesFromHostEntry(raw);
     if (text != null) {
       const { speaker, agentId } = speakerFromEntry(rec);
@@ -413,6 +438,10 @@ export function parseHostTranscript(payload: unknown): ChatTurn[] {
         text,
         ...(timestampMs != null ? { timestampMs } : {}),
         ...(images.length > 0 ? { images } : {}),
+        ...(entryId ? { entryId } : {}),
+        ...(card ? { card } : {}),
+        ...(reactions.length > 0 ? { reactions } : {}),
+        ...(quote ? { quote } : {}),
       });
       return;
     }
@@ -438,6 +467,8 @@ export function parseHostTranscript(payload: unknown): ChatTurn[] {
       text: "",
       ...(timestampMs != null ? { timestampMs } : {}),
       images,
+      ...(entryId ? { entryId } : {}),
+      ...(reactions.length > 0 ? { reactions } : {}),
     });
   });
   return turns;
@@ -450,7 +481,8 @@ export function turnsFromHostTranscript(payload: unknown): ChatTurn[] {
 export function lastAssistantText(turns: ChatTurn[]): string | undefined {
   for (let i = turns.length - 1; i >= 0; i -= 1) {
     const turn = turns[i];
-    if (turn?.role === "assistant" && turn.text) return turn.text;
+    // A card's text changes when it is answered or expires; that is not a new reply.
+    if (turn?.role === "assistant" && turn.text && !turn.card) return turn.text;
   }
   return undefined;
 }

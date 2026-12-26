@@ -36,6 +36,8 @@ function fakeClient(options: {
     async interrupt() {
       return { hadActiveRun: false };
     },
+    async answerQuestion() {},
+    async react() {},
   };
 }
 

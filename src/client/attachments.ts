@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,14 +33,13 @@ export async function fetchBytesWithHeaders(
 const memory = new Map<string, string>();
 const failed = new Set<string>();
 
+let defaultCacheDir = join(tmpdir(), "grok-tui-images");
+
 export function resetAttachmentCacheForTests(): void {
   memory.clear();
   failed.clear();
-  try {
-    rmSync(join(tmpdir(), "grok-tui-images"), { recursive: true, force: true });
-  } catch {
-    // ignore missing or busy cache dir
-  }
+  // Test files run in parallel processes, so each takes a new directory instead of deleting a shared one.
+  defaultCacheDir = mkdtempSync(join(tmpdir(), "grok-tui-images-test-"));
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -81,7 +80,7 @@ export function attachmentCacheKey(agentId: string, image: ChatImage): string {
 }
 
 function cacheDir(io: AttachmentIo): string {
-  return io.cacheDir ?? join(tmpdir(), "grok-tui-images");
+  return io.cacheDir ?? defaultCacheDir;
 }
 
 function extFor(image: ChatImage, bytes?: Buffer): string {

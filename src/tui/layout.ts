@@ -5,7 +5,7 @@ import { IMAGE_CELL_ROWS, imagePlaceholder, imagesFromText, localImagePath, merg
 export type TranscriptAlign = "start" | "end";
 
 export type TranscriptRow = {
-  kind: "speaker" | "body" | "image" | "picture" | "empty";
+  kind: "speaker" | "quote" | "body" | "card" | "image" | "picture" | "empty";
   text: string;
   role?: ChatTurn["role"];
   align: TranscriptAlign;
@@ -71,6 +71,19 @@ export function wrapText(text: string, width: number): string[] {
     lines.push(...wrapLine(paragraph, width));
   }
   return lines.length > 0 ? lines : [""];
+}
+
+const CARD_WRAP_INDENT = "      ";
+
+/** Wrapped card rows are indented past the options, so a long label cannot start a fake one. */
+export function wrapCard(text: string, width: number): string[] {
+  const indent = width > CARD_WRAP_INDENT.length * 2 ? CARD_WRAP_INDENT : "";
+  return text.split("\n").flatMap((line) => {
+    const first = wrapText(line, width)[0] ?? "";
+    if (first.length >= line.length) return [first];
+    const rest = line.slice(first.length).trimStart();
+    return [first, ...wrapText(rest, width - indent.length).map((row) => indent + row)];
+  });
 }
 
 function normalizeSpeaker(speaker: string): string {
@@ -202,13 +215,19 @@ export function turnsToRows(
         align,
       });
     }
-    const extracted = imagesFromText(turn.text);
-    const bodyText = extracted.text;
+    // Card text is shown verbatim: a path inside a command to approve must stay visible.
+    const extracted = turn.card ? { text: turn.text, images: [] } : imagesFromText(turn.text);
+    const reactions = turn.reactions?.length ? `\n[${turn.reactions.join(" ")}]` : "";
+    const bodyText = `${extracted.text}${reactions}`;
     const images = mergeImages(turn.images ?? [], extracted.images);
+    if (turn.quote) {
+      pending.push({ kind: "quote", text: `↪ ${turn.quote}`.slice(0, bodyWidth), role: turn.role, align });
+    }
     if (bodyText.trim().length > 0) {
-      for (const line of wrapText(bodyText, bodyWidth)) {
+      const lines = turn.card ? wrapCard(bodyText, bodyWidth) : wrapText(bodyText, bodyWidth);
+      for (const line of lines) {
         pending.push({
-          kind: "body",
+          kind: turn.card ? "card" : "body",
           text: line,
           role: turn.role,
           align,

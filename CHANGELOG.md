@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Lobby markers for bots that are waiting on you or have unread messages
+- Question, approval, secret and connector cards in chat, plus reactions and reply quotes
+- `/answer <number>` and `/react <emoji>` commands
+
 ### Changed
 
 - The Grok Bot app's saved Cursor login is now the first way to connect on macOS and Linux; the older desktop descriptor is the fallback

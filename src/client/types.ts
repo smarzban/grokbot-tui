@@ -17,6 +17,9 @@ export type Agent = {
   memberIds?: string[];
   /** Names from host `remoteMembers` or resolved against the bot roster. */
   members?: AgentMember[];
+  unreadCount?: number;
+  /** The bot is waiting on an answer or approval from the user. */
+  awaitingUser?: boolean;
 };
 
 export const DEFAULT_TRANSCRIPT_LIMIT = 500;
@@ -75,7 +78,24 @@ export type ChatTurn = {
   text: string;
   timestampMs?: number;
   images?: ChatImage[];
+  /** Host transcript entry id, the target for card answers and reactions. */
+  entryId?: string;
+  card?: ChatCard;
+  reactions?: string[];
+  /** First line of the message this one replies to. Not part of `text`. */
+  quote?: string;
 };
+
+export type ChatCard =
+  | {
+      kind: "question";
+      prompt: string;
+      options: Array<{ label: string; value: string }>;
+      state: "open" | "answered" | "closed";
+      answer?: string;
+    }
+  | { kind: "approval"; status: string; summary: string; command: string; reason: string }
+  | { kind: "notice"; text: string };
 
 export type SendStatus = "idle" | "timeout" | "cancelled";
 
@@ -115,6 +135,8 @@ export interface HostClient {
   hydrateTranscript(agentId: string, turns: ChatTurn[]): Promise<ChatTurn[]>;
   sendPrompt(input: SendPromptInput): Promise<SendResult>;
   interrupt(agentId: string): Promise<{ hadActiveRun: boolean }>;
+  answerQuestion(agentId: string, entryId: string, value: string): Promise<void>;
+  react(agentId: string, entryId: string, emoji: string): Promise<void>;
 }
 
 export type HostErrorKind = "missing-auth" | "host-down" | "unauthorized" | "unknown";

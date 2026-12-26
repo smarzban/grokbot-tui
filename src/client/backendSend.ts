@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { CursorAccount } from "./types.js";
 import { GatewayHttpError } from "./http.js";
 
-export const BACKEND_SEND_URL =
-  "https://api2.cursor.sh/aiserver.v1.GrokBotService/SendGrokBotUserMessage";
+const BACKEND_SERVICE_URL = "https://api2.cursor.sh/aiserver.v1.GrokBotService";
+export const BACKEND_SEND_URL = `${BACKEND_SERVICE_URL}/SendGrokBotUserMessage`;
 
 export const DEFAULT_BACKEND_CLIENT_VERSION = "0.79.2";
 
@@ -180,12 +180,18 @@ function errorDetail(buf: Uint8Array): string {
   return text.slice(0, 300);
 }
 
-export async function sendViaBackend(
-  input: BackendSendInput,
-): Promise<{ accepted: true; clientNonce: string }> {
+export type BackendCall = {
+  account: CursorAccount;
+  clientVersion?: string;
+  fetch?: typeof fetch;
+  signal?: AbortSignal;
+};
+
+/** One Connect/protobuf call to GrokBotService. */
+async function backendPost(method: string, body: Uint8Array, input: BackendCall): Promise<Uint8Array> {
   const fetchImpl = input.fetch ?? globalThis.fetch;
   const version = input.clientVersion?.trim() || DEFAULT_BACKEND_CLIENT_VERSION;
-  const res = await fetchImpl(BACKEND_SEND_URL, {
+  const res = await fetchImpl(`${BACKEND_SERVICE_URL}/${method}`, {
     method: "POST",
     redirect: "error",
     headers: {
@@ -201,22 +207,58 @@ export async function sendViaBackend(
       "x-request-id": randomUUID(),
       ...(input.account.teamId ? { "x-cursor-team-id": input.account.teamId } : {}),
     },
-    body: encodeSendRequest({
-      agentId: input.agentId,
-      prompt: input.prompt,
-      clientNonce: input.clientNonce,
-      machineId: input.machineId,
-      sentAtMs: Date.now(),
-    }),
+    body,
     ...(input.signal ? { signal: input.signal } : {}),
   });
   const buf = new Uint8Array(await res.arrayBuffer());
   if (!res.ok) {
-    throw new GatewayHttpError(`SendGrokBotUserMessage failed: ${res.status} ${errorDetail(buf)}`, {
+    throw new GatewayHttpError(`${method} failed: ${res.status} ${errorDetail(buf)}`, {
       status: res.status,
-      method: "SendGrokBotUserMessage",
+      method,
     });
   }
-  assertSendAccepted(buf);
+  return buf;
+}
+
+export async function sendViaBackend(
+  input: BackendSendInput,
+): Promise<{ accepted: true; clientNonce: string }> {
+  const request = encodeSendRequest({
+    agentId: input.agentId,
+    prompt: input.prompt,
+    clientNonce: input.clientNonce,
+    machineId: input.machineId,
+    sentAtMs: Date.now(),
+  });
+  assertSendAccepted(await backendPost("SendGrokBotUserMessage", request, input));
   return { accepted: true, clientNonce: input.clientNonce };
+}
+
+/** `refusalField` is set when the response can carry a `{code, message}` refusal. */
+function assertNotRefused(method: string, buf: Uint8Array, refusalField: number): void {
+  const refusal = readFields(buf).get(refusalField);
+  if (refusal?.kind === "bytes") throw new Error(`${method} refused: ${refusalMessage(refusal.value)}`);
+}
+
+function assertTrue(method: string, buf: Uint8Array): void {
+  const flag = readFields(buf).get(1);
+  if (flag?.kind !== "varint" || flag.value === 0n) throw new Error(`${method} was not accepted.`);
+}
+
+export async function answerViaBackend(
+  input: BackendCall & { agentId: string; entryId: string; value: string },
+): Promise<void> {
+  const method = "RespondGrokBotWidget";
+  const body = Buffer.concat([strField(1, input.agentId), strField(2, input.entryId), strField(3, input.value)]);
+  const buf = await backendPost(method, body, input);
+  assertNotRefused(method, buf, 2);
+  assertTrue(method, buf);
+}
+
+export async function reactViaBackend(
+  input: BackendCall & { agentId: string; entryId: string; emoji: string },
+): Promise<void> {
+  const method = "ReactToGrokBotMessage";
+  const body = Buffer.concat([strField(1, input.agentId), strField(2, input.entryId), strField(3, input.emoji)]);
+  assertNotRefused(method, await backendPost(method, body, input), 1);
 }

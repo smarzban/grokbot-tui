@@ -167,7 +167,7 @@ export class MockHostClient implements HostClient {
   ): Promise<ChatTurn[]> {
     this.#guard();
     const turns = this.#transcripts.get(agentId) ?? [];
-    return cloneTurns(turns.slice(-limit));
+    return (cloneTurns(turns.slice(-limit))).map((turn) => ({ ...turn, entryId: turn.entryId ?? turn.id }));
   }
 
   async hydrateTranscript(_agentId: string, turns: ChatTurn[]): Promise<ChatTurn[]> {
@@ -281,6 +281,23 @@ export class MockHostClient implements HostClient {
       reply,
       elapsedMs: Date.now() - startedAt,
     };
+  }
+
+  async answerQuestion(agentId: string, entryId: string, value: string): Promise<void> {
+    const card = this.#turn(agentId, entryId).card;
+    if (card?.kind === "question") Object.assign(card, { state: "answered", answer: value });
+  }
+
+  async react(agentId: string, entryId: string, emoji: string): Promise<void> {
+    const turn = this.#turn(agentId, entryId);
+    turn.reactions = [...(turn.reactions ?? []), emoji];
+  }
+
+  #turn(agentId: string, entryId: string): ChatTurn {
+    this.#guard();
+    const turn = this.#transcripts.get(agentId)?.find((row) => (row.entryId ?? row.id) === entryId);
+    if (!turn) throw new HostClientError("unknown", "No such message.");
+    return turn;
   }
 
   async interrupt(agentId: string): Promise<{ hadActiveRun: boolean }> {

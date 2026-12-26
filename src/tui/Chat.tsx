@@ -14,6 +14,7 @@ import {
   splitLineAtCaret,
   visibleComposeWindow,
 } from "./compose.js";
+import { parseChatCommand, type ChatCommand } from "./commands.js";
 import {
   adjustScrollOffset,
   applyScrollDelta,
@@ -143,14 +144,14 @@ function renderTranscriptRows(rows: TranscriptRow[], inner: number): ReactNode[]
       ? "cyan"
       : row.kind === "speaker"
         ? speakerColor(row.text)
-        : row.kind === "image"
+        : row.kind === "image" || row.kind === "card"
           ? "yellow"
           : "white";
     out.push(
       <Text
         key={`${row.kind}-${i}-${row.text.trimStart().slice(0, 16)}`}
         bold={row.kind === "speaker"}
-        dimColor={row.kind === "image"}
+        dimColor={row.kind === "image" || row.kind === "quote"}
         color={color}
         wrap="truncate"
       >
@@ -443,10 +444,42 @@ export function Chat({
     };
   }, [client, onRoster, pollReady, syncAnsweringLine]);
 
+  const runCommand = useCallback(
+    async (command: ChatCommand) => {
+      if (command.type === "invalid") {
+        setStatus({ kind: "error", message: command.message });
+        return;
+      }
+      transcriptRevisionRef.current += 1;
+      setDraft(EMPTY_DRAFT);
+      setScrollOffset(0);
+      setStatus({ kind: "sending" });
+      try {
+        if (command.type === "answer") {
+          await client.answerQuestion(agentId, command.entryId, command.value);
+        } else {
+          await client.react(agentId, command.entryId, command.emoji);
+        }
+        setStatus({ kind: "idle" });
+      } catch (err) {
+        const message = err instanceof HostClientError ? err.message : errorMessage(err);
+        setStatus({ kind: "error", message });
+      }
+      pollDelayAbortRef.current?.abort();
+    },
+    [agentId, client],
+  );
+
   const send = useCallback(
     async (text: string) => {
       const prompt = text.trim();
       if (!prompt || statusRef.current.kind === "sending") return;
+
+      const command = parseChatCommand(prompt, turnsRef.current);
+      if (command) {
+        await runCommand(command);
+        return;
+      }
 
       transcriptRevisionRef.current += 1;
       const optimistic: ChatTurn = {
@@ -512,7 +545,7 @@ export function Chat({
         abortRef.current = null;
       }
     },
-    [agent.name, agentId, client, isGroup, liveRoster, syncAnsweringLine, timeoutMs],
+    [agent.name, agentId, client, isGroup, liveRoster, runCommand, syncAnsweringLine, timeoutMs],
   );
 
   const page = Math.max(1, Math.floor(lineBudget / 2));

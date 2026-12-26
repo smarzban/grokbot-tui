@@ -2,7 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { redact } from "../redact.js";
 import { fetchBytesWithHeaders, hydrateTurnImages } from "./attachments.js";
-import { sendViaBackend } from "./backendSend.js";
+import {
+  answerViaBackend,
+  reactViaBackend,
+  sendViaBackend,
+  type BackendCall,
+} from "./backendSend.js";
 import { isNotFoundError, mapHostError } from "./errors.js";
 import { GatewayHttpError, gatewayPost, trimGatewayUrl, type GatewaySession } from "./http.js";
 import { rosterCacheKey } from "./rosterCache.js";
@@ -179,8 +184,6 @@ export class HttpHostClient implements HostClient {
 
   async hydrateTranscript(agentId: string, turns: ChatTurn[]): Promise<ChatTurn[]> {
     try {
-      const token = this.#session.token;
-      const extra = this.#session.headers ?? {};
       return await hydrateTurnImages(agentId, turns, {
         call: (method, body) => this.#call(method, body),
         fetchUrl: (url) =>
@@ -188,7 +191,7 @@ export class HttpHostClient implements HostClient {
           fetchBytesWithHeaders(
             url,
             sameOrigin(url, this.#session.gatewayUrl)
-              ? { authorization: `Bearer ${token}`, ...extra }
+              ? { authorization: `Bearer ${this.#session.token}`, ...this.#session.headers }
               : {},
           ),
       });
@@ -202,6 +205,7 @@ export class HttpHostClient implements HostClient {
     const startedAt = Date.now();
     let beforeCount = 0;
     let beforeReply: string | undefined;
+    let beforeIds = new Set<string>();
     let interruptIssued = false;
     const maybeInterrupt = async (): Promise<void> => {
       if (interruptIssued) return;
@@ -220,6 +224,7 @@ export class HttpHostClient implements HostClient {
         });
         beforeCount = assistantCount(prior);
         beforeReply = lastAssistantText(prior);
+        beforeIds = new Set(prior.flatMap((turn) => turn.entryId ?? []));
         if (input.signal?.aborted) {
           await maybeInterrupt();
           return { accepted: true, status: "cancelled", elapsedMs: Date.now() - startedAt };
@@ -265,7 +270,7 @@ export class HttpHostClient implements HostClient {
         return { accepted: true, status: "cancelled", elapsedMs: Date.now() - startedAt };
       }
 
-      const reply = await this.#waitForReply(input, beforeCount, beforeReply, maybeInterrupt);
+      const reply = await this.#waitForReply(input, { count: beforeCount, reply: beforeReply, ids: beforeIds }, maybeInterrupt);
       if (reply.status === "cancelled") {
         return { accepted: true, status: "cancelled", elapsedMs: Date.now() - startedAt };
       }
@@ -286,6 +291,49 @@ export class HttpHostClient implements HostClient {
     }
   }
 
+  answerQuestion(agentId: string, entryId: string, value: string): Promise<void> {
+    return this.#act(
+      (call) => answerViaBackend({ ...call, agentId, entryId, value }),
+      "respondToWidget",
+      { agentId, entryId, value },
+    );
+  }
+
+  react(agentId: string, entryId: string, emoji: string): Promise<void> {
+    return this.#act(
+      (call) => reactViaBackend({ ...call, agentId, entryId, emoji }),
+      "reactToMessage",
+      { agentId, entryId, emoji },
+    );
+  }
+
+  /** A write on the user's behalf: the backend with a login, else the gateway. */
+  async #act(
+    viaBackend: (call: BackendCall) => Promise<void>,
+    method: string,
+    body: unknown,
+  ): Promise<void> {
+    let secrets: string[] = [];
+    try {
+      const account = this.#cursorAccount ? await this.#cursorAccount() : null;
+      if (!account) {
+        await this.#call(method, body, AbortSignal.timeout(30_000));
+        return;
+      }
+      secrets = [account.token];
+      const clientVersion = this.#clientVersion?.();
+      await viaBackend({
+        account,
+        fetch: this.#fetchImpl(),
+        // Typing is locked while this runs, so a stalled request must end by itself.
+        signal: AbortSignal.timeout(30_000),
+        ...(clientVersion ? { clientVersion } : {}),
+      });
+    } catch (err) {
+      throw mapSessionError(err, this.#session, secrets);
+    }
+  }
+
   async interrupt(agentId: string): Promise<{ hadActiveRun: boolean }> {
     try {
       const result = (await this.#call("interruptAgentRun", { id: agentId })) as {
@@ -300,8 +348,7 @@ export class HttpHostClient implements HostClient {
 
   async #waitForReply(
     input: SendPromptInput,
-    beforeCount: number,
-    beforeReply: string | undefined,
+    before: { count: number; reply: string | undefined; ids: Set<string> },
     maybeInterrupt: () => Promise<void>,
   ): Promise<{ status: SendResult["status"]; text?: string }> {
     const timeoutMs = input.timeoutMs;
@@ -317,7 +364,11 @@ export class HttpHostClient implements HostClient {
       });
       const count = assistantCount(turns);
       const text = lastAssistantText(turns);
-      if (count > beforeCount || (text != null && text !== beforeReply)) {
+      // A full window keeps the count level, so a card-only reply shows only as a new id.
+      const added = turns.some(
+        (turn) => turn.role === "assistant" && turn.entryId != null && !before.ids.has(turn.entryId),
+      );
+      if (added || count > before.count || (text != null && text !== before.reply)) {
         return { status: "idle", ...(text ? { text } : {}) };
       }
       if (timeoutMs != null && Date.now() - startedAt >= timeoutMs) {

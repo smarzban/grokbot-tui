@@ -95,6 +95,9 @@ Connectivity check is `listAgents`. There is no separate health probe.
 - Chat in a framed alternate-screen UI
 - In a 1:1 chat, wait for the reply (default wait cap is 10 minutes; Esc cancels the wait and asks the host to interrupt when supported)
 - In a channel, send without blocking; idle poll picks up each member's turn and "X is answering…" when a member is running
+- See which bots are waiting on you or have unread messages in the lobby (unread counts clear when you read them in the app)
+- Answer a bot's question card with `/answer 2`, and react to its latest reply with `/react 👍`
+- See approval, secret and connector requests, reactions and reply quotes; approvals and secrets are handled in the app
 - Scroll history with PageUp / PageDown, the wheel, Home / End, and Ctrl+u / Ctrl+d
 - Mention channel members with `@` plus a prefix; Tab or Enter inserts `@Name` 
 - Paste a local image path as the message text to draw it in Ghostty

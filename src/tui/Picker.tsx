@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { Agent } from "../client/types.js";
 import { isCtrlKey } from "./keys.js";
 import { agentLabel, innerWidth } from "./layout.js";
-import { pickerItems, pickerRows, visiblePickerRows } from "./roster.js";
+import { agentBadge, pickerItems, pickerRows, visiblePickerRows } from "./roster.js";
 
 type Props = {
   agents: Agent[];
@@ -92,11 +92,13 @@ export function Picker({ agents, refreshing = false, onSelect, onRefresh }: Prop
               return <Text key={`spacer-${i}`}> </Text>;
             }
             const isSelected = row.agent.id === selected?.id;
-            const name = agentLabel(row.agent, agents).slice(0, Math.max(1, inner - 2));
+            const badge = agentBadge(row.agent);
+            const name = agentLabel(row.agent, agents).slice(0, Math.max(1, inner - 2 - badge.length));
             return (
               <Text key={row.agent.id} inverse={isSelected}>
                 {isSelected ? "› " : "  "}
                 {name}
+                {badge ? <Text color="yellow">{badge}</Text> : null}
               </Text>
             );
           })
