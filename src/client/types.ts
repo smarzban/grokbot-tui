@@ -82,6 +82,8 @@ export type ChatTurn = {
   entryId?: string;
   card?: ChatCard;
   reactions?: string[];
+  /** First line of the message this one replies to. Not part of `text`. */
+  quote?: string;
 };
 
 export type ChatCard =

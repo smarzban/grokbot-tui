@@ -144,14 +144,14 @@ function renderTranscriptRows(rows: TranscriptRow[], inner: number): ReactNode[]
       ? "cyan"
       : row.kind === "speaker"
         ? speakerColor(row.text)
-        : row.kind === "image"
+        : row.kind === "image" || row.kind === "card"
           ? "yellow"
           : "white";
     out.push(
       <Text
         key={`${row.kind}-${i}-${row.text.trimStart().slice(0, 16)}`}
         bold={row.kind === "speaker"}
-        dimColor={row.kind === "image"}
+        dimColor={row.kind === "image" || row.kind === "quote"}
         color={color}
         wrap="truncate"
       >
@@ -460,9 +460,6 @@ export function Chat({
         } else {
           await client.react(agentId, command.entryId, command.emoji);
         }
-        const history = await client.getTranscript(agentId, undefined, { hydrate: false });
-        setTurns((current) => mergePolledTranscript(current, history));
-        scheduleImageHydrate(history);
         setStatus({ kind: "idle" });
       } catch (err) {
         const message = err instanceof HostClientError ? err.message : errorMessage(err);
@@ -470,7 +467,7 @@ export function Chat({
       }
       pollDelayAbortRef.current?.abort();
     },
-    [agentId, client, scheduleImageHydrate],
+    [agentId, client],
   );
 
   const send = useCallback(

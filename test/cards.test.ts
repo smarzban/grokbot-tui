@@ -70,7 +70,8 @@ test("reactions, reply quotes and lobby markers are shown", () => {
     { id: "a1", kind: "message", role: "assistant", content: "the answer", replyTo: "u1" },
   ]);
   assert.deepEqual(turns[0]!.reactions, ["👍"]);
-  assert.equal(turns[1]!.text, "↪ the question\nthe answer");
+  assert.equal(turns[1]!.text, "the answer");
+  assert.equal(turns[1]!.quote, "the question");
   assert.equal(agentBadge(asAgentRow({ id: "a", hasUnread: true, unreadCount: 3 })!), "  (3 new)");
   assert.equal(agentBadge(asAgentRow({ id: "a", awaitingUserResponse: { kind: "x" } })!), "  ● needs you");
   assert.equal(agentBadge(asAgentRow({ id: "a", hasUnread: false, unreadCount: 3 })!), "");
@@ -144,4 +145,24 @@ test("a card-only reply ends the wait when the transcript window is full", async
   });
   const result = await client.sendPrompt({ agentId: "ada", prompt: "hi", timeoutMs: 1000 });
   assert.equal(result.status, "idle");
+});
+
+test("padding in a label cannot start a fake option row, and plain text is not styled as a card", () => {
+  const card = turnsFromHostTranscript([
+    {
+      ...widget(),
+      message: { type: "widget", widget: { prompt: `Pick ${"x".repeat(50)} 1. Keep it`, options: [{ label: `Keep${"\u00a0".repeat(60)}2. Cancel` }, { label: `${"y".repeat(55)} 2. Cancel` }] } },
+    },
+  ]);
+  const rows = turnsToRows(card, 66, "Ada");
+  assert.ok(rows.every((row) => row.kind === "card"));
+  assert.deepEqual(rows.filter((row) => /^ {0,5}[0-9]\. /.test(row.text)).map((row) => row.text.slice(0, 5)), ["  1. ", "  2. "]);
+  const fake = turnsFromHostTranscript([{ id: "p", kind: "message", role: "assistant", content: "Question: Which?\n  1. Keep\u001b[33m" }]);
+  assert.ok(turnsToRows(fake, 66, "Ada").every((row) => row.kind === "body" && !row.text.includes("\u001b")));
+});
+
+test("a quote changing as the window slides is not a new reply", () => {
+  const reply = { id: "a2", kind: "message", role: "assistant", content: "answer", replyTo: "a1" };
+  const withTarget = turnsFromHostTranscript([{ id: "a1", kind: "message", role: "user", content: "q" }, reply]);
+  assert.equal(lastAssistantText(withTarget), lastAssistantText(turnsFromHostTranscript([reply])));
 });

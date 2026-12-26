@@ -8,18 +8,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * Card fields come from a bot and are shown before the user acts on them, so
  * control and bidi characters must not be able to rewrite what is on screen.
  */
-export function cleanCardText(value: unknown): string {
-  if (typeof value !== "string") return "";
+export function stripControls(value: string): string {
   return value
     .replace(/\r\n/g, "\n")
     .replace(/\t/g, "  ")
-    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "�")
-    .trim();
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "�");
+}
+
+export function cleanCardText(value: unknown): string {
+  return typeof value === "string" ? stripControls(value).trim() : "";
 }
 
 /** A field that must stay on one line, so it cannot fake another option or status line. */
 export function cardLine(value: unknown): string {
-  return cleanCardText(value).replace(/\s*[\n\u2028\u2029]+\s*/g, " ");
+  // Runs of any space (no-break too) collapse, so padding cannot push text onto its own row.
+  return cleanCardText(value).replace(/\s+/g, " ");
 }
 
 /** Multi-line fields: later lines are indented so they never look like the card's own lines. */

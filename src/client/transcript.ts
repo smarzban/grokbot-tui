@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
-import { cardFromEntry, cardLine, cardText, cleanCardText } from "./cards.js";
+import { cardFromEntry, cardLine, cardText, stripControls } from "./cards.js";
 import type { Agent, AgentMember, ChatImage, ChatTurn } from "./types.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -407,8 +407,8 @@ function reactionsFromEntry(entry: Record<string, unknown>): string[] {
 function quoteFor(entry: Record<string, unknown>, byId: Map<string, string>): string {
   const target = typeof entry.replyTo === "string" ? byId.get(entry.replyTo) : undefined;
   if (!target) return "";
-  const line = cleanCardText(target.split("\n")[0]);
-  return `↪ ${line.length > 60 ? `${line.slice(0, 59)}…` : line}\n`;
+  const line = cardLine(target.split("\n")[0]);
+  return line.length > 60 ? `${line.slice(0, 59)}…` : line;
 }
 
 export function parseHostTranscript(payload: unknown): ChatTurn[] {
@@ -422,7 +422,9 @@ export function parseHostTranscript(payload: unknown): ChatTurn[] {
     const plain = card ? cardText(card) : isRecord(entry) ? textFromHostEntry(rec) : undefined;
     const entryId = asNonEmptyString(rec.id);
     if (plain != null && entryId) textById.set(entryId, plain);
-    const text = plain != null ? quoteFor(rec, textById) + plain : undefined;
+    // Bot text goes to the terminal, so it must not carry escape sequences.
+    const text = plain != null && rec.role !== "user" ? stripControls(plain) : plain;
+    const quote = quoteFor(rec, textById);
     const reactions = reactionsFromEntry(rec);
     const images = imagesFromHostEntry(raw);
     if (text != null) {
@@ -439,6 +441,7 @@ export function parseHostTranscript(payload: unknown): ChatTurn[] {
         ...(entryId ? { entryId } : {}),
         ...(card ? { card } : {}),
         ...(reactions.length > 0 ? { reactions } : {}),
+        ...(quote ? { quote } : {}),
       });
       return;
     }
@@ -465,6 +468,7 @@ export function parseHostTranscript(payload: unknown): ChatTurn[] {
       ...(timestampMs != null ? { timestampMs } : {}),
       images,
       ...(entryId ? { entryId } : {}),
+      ...(reactions.length > 0 ? { reactions } : {}),
     });
   });
   return turns;

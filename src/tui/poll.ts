@@ -17,7 +17,7 @@ function imageSig(turn: ChatTurn): string {
 }
 
 function turnSig(turn: ChatTurn): string {
-  return `${turn.id}\0${turn.role}\0${turn.speaker}\0${turn.text}\0${imageSig(turn)}\0${turn.reactions?.join("") ?? ""}`;
+  return `${turn.id}\0${turn.role}\0${turn.speaker}\0${turn.text}\0${imageSig(turn)}\0${turn.reactions?.join("") ?? ""}\0${turn.quote ?? ""}`;
 }
 
 /** True when a polled snapshot is worth replacing the on-screen turns. */
