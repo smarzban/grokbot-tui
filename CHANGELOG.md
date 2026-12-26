@@ -7,21 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-26
+
 ### Added
 
-- Lobby markers for bots that are waiting on you or have unread messages
-- Question, approval, secret and connector cards in chat, plus reactions and reply quotes
-- `/answer <number>` and `/react <emoji>` commands
+- The lobby marks bots that are waiting on you or have unread messages
+- Chat shows question, approval, secret and connector cards, reactions and reply quotes
+- `/answer <number>` answers a question card and `/react <emoji>` reacts to the latest reply
+- The lobby shows each bot's title
 
 ### Changed
 
-- The Grok Bot app's saved Cursor login is now the first way to connect on macOS and Linux; the older desktop descriptor is the fallback
+- The Grok Bot app's saved login is now the first way to connect, on macOS and Linux
+- Chat checks for new messages faster while a bot is working and less often when idle
 
 ### Fixed
 
-- Sends no longer fail with "A Sand box session is not permitted on this endpoint"
-- Connecting works with current Grok Bot apps, which write no descriptor and require a gateway port token
-- Gateway credentials are no longer sent to image links that point outside the gateway
+- Sending no longer fails with "A Sand box session is not permitted on this endpoint". Thanks @Philipp0205 for the report (#12).
+- The TUI connects with current Grok Bot apps again
+- Your gateway token is no longer sent to image links outside the gateway
 
 ## [0.2.0] - 2026-08-27
 
