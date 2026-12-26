@@ -461,7 +461,7 @@ export function Chat({
           await client.react(agentId, command.entryId, command.emoji);
         }
         const history = await client.getTranscript(agentId, undefined, { hydrate: false });
-        setTurns((current) => mergeImagePathsFrom(current, history));
+        setTurns((current) => mergePolledTranscript(current, history));
         scheduleImageHydrate(history);
         setStatus({ kind: "idle" });
       } catch (err) {

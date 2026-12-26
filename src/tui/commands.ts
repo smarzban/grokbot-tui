@@ -25,6 +25,7 @@ export function parseChatCommand(input: string, turns: ChatTurn[]): ChatCommand 
   const turn = newestFirst.find((row) => row.card?.kind === "question" && row.card.state === "open");
   const card = turn?.card;
   if (!turn?.entryId || card?.kind !== "question") return invalid("No open question in this chat.");
+  if (card.options.length === 0) return invalid("Answer this question in the Grok Bot app.");
   const option = card.options[Number(arg) - 1];
   if (!option) return invalid(`Usage: /answer <1-${card.options.length}>`);
   return { type: "answer", entryId: turn.entryId, value: option.value, label: option.label };

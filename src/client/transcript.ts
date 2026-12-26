@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename } from "node:path";
-import { cardFromEntry, cardText, cleanCardText } from "./cards.js";
+import { cardFromEntry, cardLine, cardText, cleanCardText } from "./cards.js";
 import type { Agent, AgentMember, ChatImage, ChatTurn } from "./types.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -400,7 +400,7 @@ function pushActivityTurn(
 
 function reactionsFromEntry(entry: Record<string, unknown>): string[] {
   if (!Array.isArray(entry.reactions)) return [];
-  return entry.reactions.flatMap((row) => (isRecord(row) ? (cleanCardText(row.emoji) || []) : []));
+  return entry.reactions.flatMap((row) => (isRecord(row) ? (cardLine(row.emoji).slice(0, 16) || []) : []));
 }
 
 /** First line of the message a reply points at, when it is in this window. */
@@ -464,6 +464,7 @@ export function parseHostTranscript(payload: unknown): ChatTurn[] {
       text: "",
       ...(timestampMs != null ? { timestampMs } : {}),
       images,
+      ...(entryId ? { entryId } : {}),
     });
   });
   return turns;

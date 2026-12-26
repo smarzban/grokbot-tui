@@ -13,8 +13,18 @@ export function cleanCardText(value: unknown): string {
   return value
     .replace(/\r\n/g, "\n")
     .replace(/\t/g, "  ")
-    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "�")
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "�")
     .trim();
+}
+
+/** A field that must stay on one line, so it cannot fake another option or status line. */
+export function cardLine(value: unknown): string {
+  return cleanCardText(value).replace(/\s*[\n\u2028\u2029]+\s*/g, " ");
+}
+
+/** Multi-line fields: later lines are indented so they never look like the card's own lines. */
+function cardBlock(value: unknown): string {
+  return cleanCardText(value).replace(/[\n\u2028\u2029]/g, "\n    ");
 }
 
 function questionCard(entry: Record<string, unknown>, widget: Record<string, unknown>): ChatCard {
@@ -24,12 +34,12 @@ function questionCard(entry: Record<string, unknown>, widget: Record<string, unk
     // Simple cards carry only a label, which is then also the answer.
     const value = typeof option.value === "string" ? option.value : option.label;
     if (typeof value !== "string" || !value) return [];
-    return [{ label: cleanCardText(option.label) || cleanCardText(value), value }];
+    return [{ label: cardLine(option.label) || cardLine(value), value }];
   });
-  const answered = typeof entry.respondedValue === "string" ? cleanCardText(entry.respondedValue) : undefined;
+  const answered = typeof entry.respondedValue === "string" ? cardLine(entry.respondedValue) : undefined;
   return {
     kind: "question",
-    prompt: cleanCardText(widget.prompt),
+    prompt: cardBlock(widget.prompt),
     // Multi-step forms use an answer format this client does not build.
     options: steps.length > 0 ? [] : options,
     state: answered != null ? "answered" : entry.widgetDismissed || entry.widgetSkipped ? "closed" : "open",
@@ -48,10 +58,10 @@ export function cardFromEntry(entry: Record<string, unknown>): ChatCard | undefi
     const approval = message.approval;
     return {
       kind: "approval",
-      status: cleanCardText(approval.status) || "unknown",
-      summary: cleanCardText(approval.summary),
-      command: cleanCardText(approval.command),
-      reason: cleanCardText(approval.reason),
+      status: cardLine(approval.status) || "unknown",
+      summary: cardLine(approval.summary),
+      command: cardBlock(approval.command),
+      reason: cardBlock(approval.reason),
     };
   }
   if (message.type === "local-tool-permission") {
@@ -62,11 +72,11 @@ export function cardFromEntry(entry: Record<string, unknown>): ChatCard | undefi
     const state = entry.secretProvided ? "provided" : "requested";
     return {
       kind: "notice",
-      text: `Secret ${state}: ${cleanCardText(request.label)}\nSecrets are entered in the Grok Bot app. Do not type one here.`,
+      text: `Secret ${state}: ${cardLine(request.label)}\nSecrets are entered in the Grok Bot app. Do not type one here.`,
     };
   }
   if (message.type === "connector") {
-    return { kind: "notice", text: `Connector card: ${cleanCardText(message.connector)}. Open it in the Grok Bot app.` };
+    return { kind: "notice", text: `Connector card: ${cardLine(message.connector)}. Open it in the Grok Bot app.` };
   }
   return undefined;
 }

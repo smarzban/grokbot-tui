@@ -167,7 +167,7 @@ export class MockHostClient implements HostClient {
   ): Promise<ChatTurn[]> {
     this.#guard();
     const turns = this.#transcripts.get(agentId) ?? [];
-    return cloneTurns(turns.slice(-limit));
+    return (cloneTurns(turns.slice(-limit))).map((turn) => ({ ...turn, entryId: turn.entryId ?? turn.id }));
   }
 
   async hydrateTranscript(_agentId: string, turns: ChatTurn[]): Promise<ChatTurn[]> {
@@ -295,7 +295,7 @@ export class MockHostClient implements HostClient {
 
   #turn(agentId: string, entryId: string): ChatTurn {
     this.#guard();
-    const turn = this.#transcripts.get(agentId)?.find((row) => row.entryId === entryId);
+    const turn = this.#transcripts.get(agentId)?.find((row) => (row.entryId ?? row.id) === entryId);
     if (!turn) throw new HostClientError("unknown", "No such message.");
     return turn;
   }

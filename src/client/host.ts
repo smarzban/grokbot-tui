@@ -205,6 +205,7 @@ export class HttpHostClient implements HostClient {
     const startedAt = Date.now();
     let beforeCount = 0;
     let beforeReply: string | undefined;
+    let beforeIds = new Set<string>();
     let interruptIssued = false;
     const maybeInterrupt = async (): Promise<void> => {
       if (interruptIssued) return;
@@ -223,6 +224,7 @@ export class HttpHostClient implements HostClient {
         });
         beforeCount = assistantCount(prior);
         beforeReply = lastAssistantText(prior);
+        beforeIds = new Set(prior.flatMap((turn) => turn.entryId ?? []));
         if (input.signal?.aborted) {
           await maybeInterrupt();
           return { accepted: true, status: "cancelled", elapsedMs: Date.now() - startedAt };
@@ -268,7 +270,7 @@ export class HttpHostClient implements HostClient {
         return { accepted: true, status: "cancelled", elapsedMs: Date.now() - startedAt };
       }
 
-      const reply = await this.#waitForReply(input, beforeCount, beforeReply, maybeInterrupt);
+      const reply = await this.#waitForReply(input, { count: beforeCount, reply: beforeReply, ids: beforeIds }, maybeInterrupt);
       if (reply.status === "cancelled") {
         return { accepted: true, status: "cancelled", elapsedMs: Date.now() - startedAt };
       }
@@ -315,12 +317,18 @@ export class HttpHostClient implements HostClient {
     try {
       const account = this.#cursorAccount ? await this.#cursorAccount() : null;
       if (!account) {
-        await this.#call(method, body);
+        await this.#call(method, body, AbortSignal.timeout(30_000));
         return;
       }
       secrets = [account.token];
       const clientVersion = this.#clientVersion?.();
-      await viaBackend({ account, fetch: this.#fetchImpl(), ...(clientVersion ? { clientVersion } : {}) });
+      await viaBackend({
+        account,
+        fetch: this.#fetchImpl(),
+        // Typing is locked while this runs, so a stalled request must end by itself.
+        signal: AbortSignal.timeout(30_000),
+        ...(clientVersion ? { clientVersion } : {}),
+      });
     } catch (err) {
       throw mapSessionError(err, this.#session, secrets);
     }
@@ -340,8 +348,7 @@ export class HttpHostClient implements HostClient {
 
   async #waitForReply(
     input: SendPromptInput,
-    beforeCount: number,
-    beforeReply: string | undefined,
+    before: { count: number; reply: string | undefined; ids: Set<string> },
     maybeInterrupt: () => Promise<void>,
   ): Promise<{ status: SendResult["status"]; text?: string }> {
     const timeoutMs = input.timeoutMs;
@@ -357,7 +364,11 @@ export class HttpHostClient implements HostClient {
       });
       const count = assistantCount(turns);
       const text = lastAssistantText(turns);
-      if (count > beforeCount || (text != null && text !== beforeReply)) {
+      // A full window keeps the count level, so a card-only reply shows only as a new id.
+      const added = turns.some(
+        (turn) => turn.role === "assistant" && turn.entryId != null && !before.ids.has(turn.entryId),
+      );
+      if (added || count > before.count || (text != null && text !== before.reply)) {
         return { status: "idle", ...(text ? { text } : {}) };
       }
       if (timeoutMs != null && Date.now() - startedAt >= timeoutMs) {
