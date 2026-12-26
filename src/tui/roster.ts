@@ -19,6 +19,12 @@ export function splitRoster(agents: Agent[]): { bots: Agent[]; rooms: Agent[] } 
   return { bots, rooms };
 }
 
+/** Lobby marker: waiting on you wins over an unread count. */
+export function agentBadge(agent: Agent): string {
+  if (agent.awaitingUser) return "  ● needs you";
+  return agent.unreadCount ? `  (${agent.unreadCount} new)` : "";
+}
+
 /** Bots first, then rooms — the order the picker cursor walks. */
 export function pickerItems(agents: Agent[]): Agent[] {
   const { bots, rooms } = splitRoster(agents);

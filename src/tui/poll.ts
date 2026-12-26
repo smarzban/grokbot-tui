@@ -17,7 +17,7 @@ function imageSig(turn: ChatTurn): string {
 }
 
 function turnSig(turn: ChatTurn): string {
-  return `${turn.id}\0${turn.role}\0${turn.speaker}\0${turn.text}\0${imageSig(turn)}`;
+  return `${turn.id}\0${turn.role}\0${turn.speaker}\0${turn.text}\0${imageSig(turn)}\0${turn.reactions?.join("") ?? ""}`;
 }
 
 /** True when a polled snapshot is worth replacing the on-screen turns. */
@@ -48,7 +48,8 @@ function splitPendingTail(prev: ChatTurn[], next: ChatTurn[]): { committed: Chat
 }
 
 function turnContentKey(turn: ChatTurn): string {
-  return `${turn.role}\0${turn.speaker}\0${turn.text}\0${turn.timestampMs ?? ""}`;
+  // By entry id when there is one, so an edited entry (an answered card) is replaced in place.
+  return turn.entryId ?? `${turn.role}\0${turn.speaker}\0${turn.text}\0${turn.timestampMs ?? ""}`;
 }
 
 /** Longest suffix of committed that matches a prefix of the polled host tail. */

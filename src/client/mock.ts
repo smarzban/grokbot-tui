@@ -283,6 +283,33 @@ export class MockHostClient implements HostClient {
     };
   }
 
+  async answerQuestion(agentId: string, entryId: string, value: string): Promise<void> {
+    const card = this.#turn(agentId, entryId).card;
+    if (card?.kind === "question") Object.assign(card, { state: "answered", answer: value });
+  }
+
+  async resolveApproval(
+    agentId: string,
+    entryId: string,
+    _requestId: string,
+    decision: "approved" | "denied",
+  ): Promise<void> {
+    const card = this.#turn(agentId, entryId).card;
+    if (card?.kind === "approval") card.status = decision;
+  }
+
+  async react(agentId: string, entryId: string, emoji: string): Promise<void> {
+    const turn = this.#turn(agentId, entryId);
+    turn.reactions = [...(turn.reactions ?? []), emoji];
+  }
+
+  #turn(agentId: string, entryId: string): ChatTurn {
+    this.#guard();
+    const turn = this.#transcripts.get(agentId)?.find((row) => row.entryId === entryId);
+    if (!turn) throw new HostClientError("unknown", "No such message.");
+    return turn;
+  }
+
   async interrupt(agentId: string): Promise<{ hadActiveRun: boolean }> {
     this.#guard();
     const agent = this.#agents.find((row) => row.id === agentId || row.name === agentId);

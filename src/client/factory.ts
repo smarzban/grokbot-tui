@@ -79,7 +79,11 @@ export async function openHostClient(options: OpenClientOptions): Promise<HostCl
     });
   }
 
-  if (loginError) throw mapHostError(loginError);
+  if (loginError) {
+    const mapped = mapHostError(loginError);
+    if (/no saved Cursor login/.test(mapped.message)) throw new HostClientError("missing-auth", MISSING_AUTH_MESSAGE);
+    throw mapped;
+  }
   throw new HostClientError("missing-auth", MISSING_AUTH_MESSAGE);
 }
 

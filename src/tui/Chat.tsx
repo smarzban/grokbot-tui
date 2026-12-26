@@ -14,6 +14,7 @@ import {
   splitLineAtCaret,
   visibleComposeWindow,
 } from "./compose.js";
+import { parseChatCommand, type ChatCommand } from "./commands.js";
 import {
   adjustScrollOffset,
   applyScrollDelta,
@@ -443,10 +444,47 @@ export function Chat({
     };
   }, [client, onRoster, pollReady, syncAnsweringLine]);
 
+  const runCommand = useCallback(
+    async (command: ChatCommand) => {
+      if (command.type === "invalid") {
+        setStatus({ kind: "error", message: command.message });
+        return;
+      }
+      transcriptRevisionRef.current += 1;
+      setDraft(EMPTY_DRAFT);
+      setScrollOffset(0);
+      setStatus({ kind: "sending" });
+      try {
+        if (command.type === "answer") {
+          await client.answerQuestion(agentId, command.entryId, command.value);
+        } else if (command.type === "resolve") {
+          await client.resolveApproval(agentId, command.entryId, command.requestId, command.decision);
+        } else {
+          await client.react(agentId, command.entryId, command.emoji);
+        }
+        const history = await client.getTranscript(agentId, undefined, { hydrate: false });
+        setTurns((current) => mergeImagePathsFrom(current, history));
+        scheduleImageHydrate(history);
+        setStatus({ kind: "idle" });
+      } catch (err) {
+        const message = err instanceof HostClientError ? err.message : errorMessage(err);
+        setStatus({ kind: "error", message });
+      }
+      pollDelayAbortRef.current?.abort();
+    },
+    [agentId, client, scheduleImageHydrate],
+  );
+
   const send = useCallback(
     async (text: string) => {
       const prompt = text.trim();
       if (!prompt || statusRef.current.kind === "sending") return;
+
+      const command = parseChatCommand(prompt, turnsRef.current);
+      if (command) {
+        await runCommand(command);
+        return;
+      }
 
       transcriptRevisionRef.current += 1;
       const optimistic: ChatTurn = {
@@ -512,7 +550,7 @@ export function Chat({
         abortRef.current = null;
       }
     },
-    [agent.name, agentId, client, isGroup, liveRoster, syncAnsweringLine, timeoutMs],
+    [agent.name, agentId, client, isGroup, liveRoster, runCommand, syncAnsweringLine, timeoutMs],
   );
 
   const page = Math.max(1, Math.floor(lineBudget / 2));

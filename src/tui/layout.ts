@@ -202,8 +202,10 @@ export function turnsToRows(
         align,
       });
     }
-    const extracted = imagesFromText(turn.text);
-    const bodyText = extracted.text;
+    // Card text is shown verbatim: a path inside a command to approve must stay visible.
+    const extracted = turn.card ? { text: turn.text, images: [] } : imagesFromText(turn.text);
+    const reactions = turn.reactions?.length ? `\n[${turn.reactions.join(" ")}]` : "";
+    const bodyText = `${extracted.text}${reactions}`;
     const images = mergeImages(turn.images ?? [], extracted.images);
     if (bodyText.trim().length > 0) {
       for (const line of wrapText(bodyText, bodyWidth)) {

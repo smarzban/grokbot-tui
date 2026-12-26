@@ -2,7 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { redact } from "../redact.js";
 import { fetchBytesWithHeaders, hydrateTurnImages } from "./attachments.js";
-import { sendViaBackend } from "./backendSend.js";
+import {
+  answerViaBackend,
+  reactViaBackend,
+  resolveApprovalViaBackend,
+  sendViaBackend,
+  type BackendCall,
+} from "./backendSend.js";
 import { isNotFoundError, mapHostError } from "./errors.js";
 import { GatewayHttpError, gatewayPost, trimGatewayUrl, type GatewaySession } from "./http.js";
 import { rosterCacheKey } from "./rosterCache.js";
@@ -179,8 +185,6 @@ export class HttpHostClient implements HostClient {
 
   async hydrateTranscript(agentId: string, turns: ChatTurn[]): Promise<ChatTurn[]> {
     try {
-      const token = this.#session.token;
-      const extra = this.#session.headers ?? {};
       return await hydrateTurnImages(agentId, turns, {
         call: (method, body) => this.#call(method, body),
         fetchUrl: (url) =>
@@ -188,7 +192,7 @@ export class HttpHostClient implements HostClient {
           fetchBytesWithHeaders(
             url,
             sameOrigin(url, this.#session.gatewayUrl)
-              ? { authorization: `Bearer ${token}`, ...extra }
+              ? { authorization: `Bearer ${this.#session.token}`, ...this.#session.headers }
               : {},
           ),
       });
@@ -283,6 +287,56 @@ export class HttpHostClient implements HostClient {
       throw mapSessionError(err, this.#session, cursorSecrets);
     } finally {
       input.signal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  answerQuestion(agentId: string, entryId: string, value: string): Promise<void> {
+    return this.#act(
+      (call) => answerViaBackend({ ...call, agentId, entryId, value }),
+      "respondToWidget",
+      { agentId, entryId, value },
+    );
+  }
+
+  resolveApproval(
+    agentId: string,
+    entryId: string,
+    requestId: string,
+    decision: "approved" | "denied",
+  ): Promise<void> {
+    return this.#act(
+      (call) => resolveApprovalViaBackend({ ...call, agentId, requestId, decision }),
+      "resolveAutoReviewApproval",
+      { agentId, entryId, requestId, resolution: decision },
+    );
+  }
+
+  react(agentId: string, entryId: string, emoji: string): Promise<void> {
+    return this.#act(
+      (call) => reactViaBackend({ ...call, agentId, entryId, emoji }),
+      "reactToMessage",
+      { agentId, entryId, emoji },
+    );
+  }
+
+  /** A write on the user's behalf: the backend with a login, else the gateway. */
+  async #act(
+    viaBackend: (call: BackendCall) => Promise<void>,
+    method: string,
+    body: unknown,
+  ): Promise<void> {
+    let secrets: string[] = [];
+    try {
+      const account = this.#cursorAccount ? await this.#cursorAccount() : null;
+      if (!account) {
+        await this.#call(method, body);
+        return;
+      }
+      secrets = [account.token];
+      const clientVersion = this.#clientVersion?.();
+      await viaBackend({ account, fetch: this.#fetchImpl(), ...(clientVersion ? { clientVersion } : {}) });
+    } catch (err) {
+      throw mapSessionError(err, this.#session, secrets);
     }
   }
 
