@@ -2,8 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { redact } from "../redact.js";
 import { fetchBytesWithHeaders, hydrateTurnImages } from "./attachments.js";
+import { sendViaBackend } from "./backendSend.js";
 import { isNotFoundError, mapHostError } from "./errors.js";
-import { gatewayPost, trimGatewayUrl, type GatewaySession } from "./http.js";
+import { GatewayHttpError, gatewayPost, trimGatewayUrl, type GatewaySession } from "./http.js";
 import { rosterCacheKey } from "./rosterCache.js";
 import {
   asAgentRow,
@@ -21,6 +22,7 @@ import {
   type GetTranscriptOptions,
   type HostClient,
   type HostSource,
+  type CursorAccount,
   type SendPromptInput,
   type SendResult,
 } from "./types.js";
@@ -28,7 +30,27 @@ import {
 export type HttpHostOptions = GatewaySession & {
   source?: HostSource;
   fetch?: typeof fetch;
+  cursorAccount?: () => Promise<CursorAccount | null>;
+  clientVersion?: () => string | undefined;
+  /** This session can send by itself, so try it when the backend rejects the login. */
+  gatewaySendFallback?: boolean;
+  /** Get a fresh box session when this one stops being accepted. */
+  renew?: () => Promise<GatewaySession>;
+  cacheId?: string;
 };
+
+const READ_METHODS = new Set(["listAgents", "getAgentTranscriptTail", "readAttachmentImage"]);
+
+function isStaleSession(err: unknown): boolean {
+  if (!(err instanceof GatewayHttpError)) return false;
+  if (err.status === 401 || err.status === 417) return true;
+  return err.status === 404 && /could not be routed/i.test(err.message);
+}
+
+// URL.parse needs Node 22.1; canParse works on every 22.
+function sameOrigin(a: string, b: string): boolean {
+  return URL.canParse(a) && URL.canParse(b) && new URL(a).origin === new URL(b).origin;
+}
 
 function sessionSecrets(session: GatewaySession): string[] {
   const values = [session.token];
@@ -38,11 +60,11 @@ function sessionSecrets(session: GatewaySession): string[] {
   return values;
 }
 
-function mapSessionError(err: unknown, session: GatewaySession): HostClientError {
+function mapSessionError(err: unknown, session: GatewaySession, extraSecrets: string[] = []): HostClientError {
   const mapped = mapHostError(err, session.token);
   let message = mapped.message;
-  for (const secret of sessionSecrets(session)) {
-    message = redact(message, secret);
+  for (const secret of [...sessionSecrets(session), ...extraSecrets]) {
+    if (secret) message = redact(message, secret);
   }
   if (message === mapped.message) return mapped;
   return new HostClientError(mapped.kind, message, mapped.status != null ? { status: mapped.status } : undefined);
@@ -55,8 +77,13 @@ function mapSessionError(err: unknown, session: GatewaySession): HostClientError
 export class HttpHostClient implements HostClient {
   readonly source: HostSource;
   readonly rosterCacheKey: string;
-  readonly #session: GatewaySession;
+  #session: GatewaySession;
+  readonly #renew?: () => Promise<GatewaySession>;
   readonly #fetch?: typeof fetch;
+  readonly #cursorAccount?: () => Promise<CursorAccount | null>;
+  readonly #clientVersion?: () => string | undefined;
+  readonly #gatewaySendFallback: boolean;
+  readonly #machineId = randomUUID();
   /** Coalesce concurrent listAgents calls — the gateway is slow and callers overlap. */
   #listAgentsInflight: Promise<Agent[]> | null = null;
 
@@ -68,17 +95,49 @@ export class HttpHostClient implements HostClient {
       token: options.token,
       headers: options.headers ?? {},
     };
-    const credentialId = createHash("sha256").update(options.token).digest("hex").slice(0, 16);
+    const credentialId = createHash("sha256")
+      .update(options.cacheId ?? options.token)
+      .digest("hex")
+      .slice(0, 16);
+    this.#renew = options.renew;
     this.rosterCacheKey = rosterCacheKey(gatewayUrl, credentialId);
     this.#fetch = options.fetch;
+    this.#cursorAccount = options.cursorAccount;
+    this.#clientVersion = options.clientVersion;
+    this.#gatewaySendFallback = options.gatewaySendFallback === true;
   }
 
   #fetchImpl(): typeof fetch {
     return this.#fetch ?? ((input, init) => globalThis.fetch(input, init));
   }
 
-  #call(method: string, body: unknown = {}, signal?: AbortSignal): Promise<unknown> {
-    return gatewayPost(this.#session, method, body, this.#fetchImpl(), signal);
+  async #call(method: string, body: unknown = {}, signal?: AbortSignal): Promise<unknown> {
+    const session = this.#session;
+    try {
+      return await gatewayPost(session, method, body, this.#fetchImpl(), signal);
+    } catch (err) {
+      // Only reads are replayed. A box that was parked or moved rejects the old route.
+      if (!this.#renew || !READ_METHODS.has(method) || !isStaleSession(err)) throw err;
+      if (this.#session === session) await this.#renewSession(this.#renew);
+      return gatewayPost(this.#session, method, body, this.#fetchImpl(), signal);
+    }
+  }
+
+  #renewing: Promise<void> | null = null;
+
+  #renewSession(renew: () => Promise<GatewaySession>): Promise<void> {
+    this.#renewing ??= renew()
+      .then((next) => {
+        this.#session = {
+          gatewayUrl: trimGatewayUrl(next.gatewayUrl),
+          token: next.token,
+          headers: next.headers ?? {},
+        };
+      })
+      .finally(() => {
+        this.#renewing = null;
+      });
+    return this.#renewing;
   }
 
   async listAgents(): Promise<Agent[]> {
@@ -125,10 +184,13 @@ export class HttpHostClient implements HostClient {
       return await hydrateTurnImages(agentId, turns, {
         call: (method, body) => this.#call(method, body),
         fetchUrl: (url) =>
-          fetchBytesWithHeaders(url, {
-            authorization: `Bearer ${token}`,
-            ...extra,
-          }),
+          // A transcript can link anywhere. Credentials go only to the gateway.
+          fetchBytesWithHeaders(
+            url,
+            sameOrigin(url, this.#session.gatewayUrl)
+              ? { authorization: `Bearer ${token}`, ...extra }
+              : {},
+          ),
       });
     } catch (err) {
       throw mapSessionError(err, this.#session);
@@ -150,6 +212,7 @@ export class HttpHostClient implements HostClient {
       void maybeInterrupt();
     };
     input.signal?.addEventListener("abort", onAbort, { once: true });
+    let cursorSecrets: string[] = [];
     try {
       if (wait) {
         const prior = await this.getTranscript(input.agentId, DEFAULT_TRANSCRIPT_LIMIT, {
@@ -162,15 +225,32 @@ export class HttpHostClient implements HostClient {
           return { accepted: true, status: "cancelled", elapsedMs: Date.now() - startedAt };
         }
       }
-      const sent = await this.#call(
-        "sendPrompt",
-        {
-          agentId: input.agentId,
-          prompt: input.prompt,
-          clientNonce: randomUUID(),
-        },
-        input.signal,
-      );
+      const clientNonce = randomUUID();
+      const account = this.#cursorAccount ? await this.#cursorAccount() : null;
+      if (account) {
+        cursorSecrets = [account.token];
+      }
+      const clientVersion = this.#clientVersion?.();
+      const viaGateway = (): Promise<unknown> =>
+        this.#call("sendPrompt", { agentId: input.agentId, prompt: input.prompt, clientNonce }, input.signal);
+      const sent = account
+        ? await sendViaBackend({
+            agentId: input.agentId,
+            prompt: input.prompt,
+            clientNonce,
+            machineId: this.#machineId,
+            account,
+            ...(clientVersion ? { clientVersion } : {}),
+            fetch: this.#fetchImpl(),
+            ...(input.signal ? { signal: input.signal } : {}),
+          }).catch(async (err: unknown) => {
+            // A 401 means nothing was delivered, so sending again cannot duplicate.
+            if (!this.#gatewaySendFallback || !(err instanceof GatewayHttpError) || err.status !== 401) throw err;
+            return viaGateway().catch(() => {
+              throw err;
+            });
+          })
+        : await viaGateway();
       const accepted =
         sent != null && typeof sent === "object" && "accepted" in sent
           ? (sent as { accepted?: boolean }).accepted !== false
@@ -200,7 +280,7 @@ export class HttpHostClient implements HostClient {
         await maybeInterrupt();
         return { accepted: true, status: "cancelled", elapsedMs: Date.now() - startedAt };
       }
-      throw mapSessionError(err, this.#session);
+      throw mapSessionError(err, this.#session, cursorSecrets);
     } finally {
       input.signal?.removeEventListener("abort", onAbort);
     }
